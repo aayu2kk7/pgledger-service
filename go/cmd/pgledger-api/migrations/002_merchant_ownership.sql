@@ -24,7 +24,7 @@ CREATE TABLE pgledger_merchant_api_keys (
     key_id TEXT NOT NULL UNIQUE,
     key_hash BYTEA PRIMARY KEY,
     merchant_id TEXT NOT NULL REFERENCES pgledger_merchants (id),
-    role TEXT NOT NULL CHECK (role IN ('merchant', 'viewer')),
+    role TEXT NOT NULL CHECK (role IN ('merchant', 'viewer')), -- noqa: RF04
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     revoked_at TIMESTAMPTZ
 );
@@ -49,36 +49,39 @@ WITH legacy_merchant AS (
     VALUES ('Legacy demo merchant', TRUE)
     RETURNING id
 )
+
 INSERT INTO pgledger_account_owners (account_id, merchant_id)
-SELECT accounts.id, legacy_merchant.id
-FROM pgledger_accounts AS accounts
+SELECT
+    acct.id AS account_id,
+    legacy_merchant.id AS merchant_id
+FROM pgledger_accounts acct
 CROSS JOIN legacy_merchant;
 
 ALTER TABLE pgledger_payment_intents ADD COLUMN merchant_id TEXT;
 ALTER TABLE pgledger_payment_intents ADD COLUMN customer_id TEXT;
 
-UPDATE pgledger_payment_intents AS intents
+UPDATE pgledger_payment_intents pi
 SET merchant_id = owners.merchant_id
-FROM pgledger_account_owners AS owners
-WHERE owners.account_id = intents.from_account_id;
+FROM pgledger_account_owners owners
+WHERE owners.account_id = pi.from_account_id;
 
 ALTER TABLE pgledger_payment_intents ALTER COLUMN merchant_id SET NOT NULL;
 ALTER TABLE pgledger_payment_intents
-    ADD CONSTRAINT pgledger_payment_intents_merchant_fk
-    FOREIGN KEY (merchant_id) REFERENCES pgledger_merchants (id);
+ADD CONSTRAINT pgledger_payment_intents_merchant_fk
+FOREIGN KEY (merchant_id) REFERENCES pgledger_merchants (id);
 ALTER TABLE pgledger_payment_intents
-    ADD CONSTRAINT pgledger_payment_intents_customer_merchant_fk
-    FOREIGN KEY (customer_id, merchant_id) REFERENCES pgledger_customers (id, merchant_id);
+ADD CONSTRAINT pgledger_payment_intents_customer_merchant_fk
+FOREIGN KEY (customer_id, merchant_id) REFERENCES pgledger_customers (id, merchant_id);
 
 ALTER TABLE pgledger_payment_intents
-    DROP CONSTRAINT pgledger_payment_intents_idempotency_key_key;
+DROP CONSTRAINT pgledger_payment_intents_idempotency_key_key;
 ALTER TABLE pgledger_payment_intents
-    ADD CONSTRAINT pgledger_payment_intents_merchant_idempotency_key
-    UNIQUE (merchant_id, idempotency_key);
+ADD CONSTRAINT pgledger_payment_intents_merchant_idempotency_key
+UNIQUE (merchant_id, idempotency_key);
 
 CREATE INDEX ON pgledger_payment_intents (merchant_id, created_at DESC);
 CREATE INDEX ON pgledger_payment_intents (customer_id, created_at DESC)
-    WHERE customer_id IS NOT NULL;
+WHERE customer_id IS NOT NULL;
 
 -- Accounts created through the existing SQL API remain owned by the legacy
 -- demo tenant unless the HTTP merchant API assigns them during the same tx.
