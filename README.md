@@ -32,7 +32,7 @@ You can see an example in the `justfile` using `docker` and `psql`: [justfile#L1
 
 ### What this project adds
 
-The upstream `pgledger` project provides the PostgreSQL ledger engine: its tables, views, stored functions, account locking, idempotency handling, examples, and database-focused test suite. This fork keeps that SQL ledger as its accounting core and adds an optional Go HTTP API, an embedded browser demo, API-level race tests, and a separate HTTP load-check tool. It also adds a container build and CI job for the API image. These additions exercise the existing database guarantees through a service interface; they do not replace the ledger's SQL enforcement.
+The upstream `pgledger` project provides the PostgreSQL ledger engine: its tables, views, stored functions, account locking, idempotency handling, examples, and database-focused test suite. This fork keeps that SQL ledger as its accounting core and adds an optional Go HTTP API, payment-intent lifecycle, an embedded browser demo, API-level race tests, and a separate HTTP load-check tool. It also adds a container build and CI job for the API image. These additions exercise the existing database guarantees through a service interface; they do not replace the ledger's SQL enforcement.
 
 ### Optional Go HTTP API
 
@@ -52,12 +52,48 @@ The API is a Go service built with Docker, not a Node application; the root `pac
 
 `POST /v1/accounts` accepts `name`, `currency`, optional `allow_negative_balance`, optional `allow_positive_balance`, and optional `metadata`. `GET /v1/accounts` sorts by each account's latest transfer or creation time so recently used and newly created accounts appear first; `GET /v1/accounts/{id}` returns one account and its current balance; `GET /v1/accounts/{id}/entries` returns ledger entries. List and entry routes accept `limit` (default 100, maximum 200) and `offset`; entry pages contain the most recent entries in account-version order. `POST /v1/transfers` accepts `from_account_id`, `to_account_id`, `amount` as a decimal string, optional RFC 3339 `event_at`, optional `metadata`, and a required `Idempotency-Key` header. Keys are mandatory so API retries cannot silently create duplicate transfers; PostgreSQL remains the source of truth for matching, replay, and mismatched-key rejection. Amounts are strings so clients can avoid floating point rounding. `GET /healthz` checks database connectivity.
 
-Payment intents are an application layer above the ledger. First apply `go/cmd/pgledger-api/migrations/001_payment_intents.sql` to a database after `pgledger.sql`. `POST /v1/payment-intents` accepts the account IDs and decimal amount, and requires `Idempotency-Key`; it creates a `pending` intent without moving funds. `GET /v1/payment-intents/{id}` reads its current state. `POST /v1/payment-intents/{id}/confirm` atomically posts one ledger transfer and marks the intent `succeeded`; repeating confirmation returns the existing terminal state. A ledger business rejection marks it `failed`. `POST /v1/payment-intents/{id}/cancel` changes a pending intent to `cancelled`; succeeded, failed, and cancelled intents cannot be cancelled. The ledger transfer uses a stable intent-derived idempotency key, so retries cannot post the same payment twice. This is a payment-flow simulator; it does not connect to a card processor or handle real payment credentials.
+Payment intents are an application layer above the ledger. Apply `go/cmd/pgledger-api/migrations/001_payment_intents.sql` after `pgledger.sql`, then apply `002_merchant_ownership.sql`. `POST /v1/payment-intents` accepts the account IDs and decimal amount, and requires `Idempotency-Key`; it creates a `pending` intent without moving funds. `GET /v1/payment-intents/{id}` reads its current state. `POST /v1/payment-intents/{id}/confirm` atomically posts one ledger transfer and marks the intent `succeeded`; repeating confirmation returns the existing terminal state. A ledger business rejection marks it `failed`. `POST /v1/payment-intents/{id}/cancel` changes a pending intent to `cancelled`; succeeded, failed, and cancelled intents cannot be cancelled. The ledger transfer uses a stable intent-derived idempotency key, so retries cannot post the same payment twice. This is a payment-flow simulator; it does not connect to a card processor or handle real payment credentials.
+
+Live smoke test on the protected Render demo: creating an intent and retrying with the same idempotency key returned the same intent ID; confirming it twice returned the same ledger transfer ID; the final intent status was `succeeded`. The smoke test posted one real `0.01` transfer to the demo ledger, so this record remains in the database. This verifies the API flow against the deployed service and Neon database; it is not a card-network or processor integration test.
+
+#### Merchant-scoped API
+
+Migration `002_merchant_ownership.sql` adds merchants, customers, merchant API keys, account ownership, and merchant ownership on payment intents. Existing data is assigned to a legacy demo merchant. Existing Basic Auth routes stay scoped to that legacy demo tenant. New merchant routes use a merchant API key, and merchant reads/writes are scoped to the authenticated merchant. Keys are random, shown once by the admin command, and stored only as SHA-256 hashes. `merchant` keys can read and write; `viewer` keys are read-only.
+
+Provision a merchant and its first key after applying both migrations:
+
+```powershell
+Set-Location C:\Pg_ledger\pgledgercx\go
+$env:DATABASE_URL = 'postgres://pgledger:pgledger@localhost:5432/pgledger?sslmode=disable'
+mise exec -- go run ./cmd/pgledger-admin create-merchant --name 'Example Shop'
+```
+
+The command prints the merchant ID and plaintext API key once. Save the key in a secret manager. To issue a replacement key, use `create-key --merchant-id <id> --role merchant` (or `viewer`); revoke an exposed or old key with `revoke-key --key-id <key-id>`. Remove the temporary `DATABASE_URL` from the shell after provisioning.
+
+Merchant endpoints require `Authorization: Bearer plmk_<key-id>.<secret>`:
+
+- `POST /v1/merchant/customers` creates a customer from `external_id` and `name`; `GET /v1/merchant/customers` lists only that merchant's customers.
+- `POST /v1/merchant/accounts` creates an owned account and optionally accepts `customer_id`; `GET /v1/merchant/accounts`, `GET /v1/merchant/accounts/{id}`, and `GET /v1/merchant/accounts/{id}/entries` return only accounts and entries owned by that merchant.
+- `POST /v1/merchant/transfers` only transfers between accounts owned by the authenticated merchant and requires `Idempotency-Key`.
+- `POST /v1/merchant/payment-intents` accepts the payment fields plus optional `customer_id`; `GET /v1/merchant/payment-intents` lists that merchant's history. Read, confirm, and cancel routes use the same ownership checks as their `/v1/payment-intents` counterparts.
+
+The embedded page and existing Basic Auth API remain the legacy demo interface, not a merchant portal. Signed outbound webhooks, an outbox with retries, and a merchant dashboard are not implemented yet.
+
+#### Remaining roadmap
+
+Suggested order for expanding it:
+
+1. **Merchant dashboard:** add a small authenticated UI to create payment intents, confirm/cancel them, inspect status/history, and view account balances and ledger entries through the merchant-scoped API.
+2. **Reliable webhooks:** write payment state changes and webhook events to an outbox in the same database transaction; deliver signed events asynchronously with bounded retries, backoff, and visible delivery status.
+3. **Failure demonstrations:** add reproducible checks for idempotent retries, concurrent balance-limited payments, failed/cancelled intents, webhook retry behavior, and reconciliation detection of deliberately corrupted test data in an isolated database. Never inject corruption into the live demo database.
+
+The idempotent payment-intent retry, repeated confirmation, concurrent overdraft protection, and clean reconciliation scan have already been exercised. Merchant data ownership and key-based roles are now implemented in the code, but the new migration and API version have not yet been applied to the hosted demo. The dashboard, webhooks, and deliberate-corruption scenarios remain future work.
 
 For the local Compose database, apply the migration from the repository root with:
 
 ```powershell
 docker compose exec --no-TTY postgres psql -U pgledger -d pgledger -v ON_ERROR_STOP=1 -f /code/go/cmd/pgledger-api/migrations/001_payment_intents.sql
+docker compose exec --no-TTY postgres psql -U pgledger -d pgledger -v ON_ERROR_STOP=1 -f /code/go/cmd/pgledger-api/migrations/002_merchant_ownership.sql
 ```
 
 Example transfer request:

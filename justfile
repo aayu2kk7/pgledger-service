@@ -19,6 +19,8 @@ dbload:
       -f /code/vendor/scoville-pgsql-ulid/ulid-to-uuid.sql \
       -f /code/vendor/scoville-pgsql-ulid/uuid-to-ulid.sql \
       -f /code/pgledger.sql \
+      -f /code/go/cmd/pgledger-api/migrations/001_payment_intents.sql \
+      -f /code/go/cmd/pgledger-api/migrations/002_merchant_ownership.sql \
       {{ dbname }}
 
 dbreset: dbclean dbload

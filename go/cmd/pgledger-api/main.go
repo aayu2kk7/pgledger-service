@@ -36,6 +36,7 @@ const (
 type accountRequest struct {
 	Name                 string          `json:"name"`
 	Currency             string          `json:"currency"`
+	CustomerID           string          `json:"customer_id,omitempty"`
 	AllowNegativeBalance *bool           `json:"allow_negative_balance,omitempty"`
 	AllowPositiveBalance *bool           `json:"allow_positive_balance,omitempty"`
 	Metadata             json.RawMessage `json:"metadata,omitempty"`
@@ -165,6 +166,21 @@ func newHandler(db *pgxpool.Pool) http.Handler {
 	mux.HandleFunc("GET /v1/payment-intents/{id}", api.getPaymentIntent)
 	mux.HandleFunc("POST /v1/payment-intents/{id}/confirm", api.confirmPaymentIntent)
 	mux.HandleFunc("POST /v1/payment-intents/{id}/cancel", api.cancelPaymentIntent)
+	merchantHandler := func(pattern string, handler http.HandlerFunc) {
+		mux.Handle(pattern, merchantAuthMiddleware(db, handler))
+	}
+	merchantHandler("GET /v1/merchant/accounts", api.getAccounts)
+	merchantHandler("POST /v1/merchant/accounts", api.createAccount)
+	merchantHandler("GET /v1/merchant/accounts/{id}", api.getAccount)
+	merchantHandler("GET /v1/merchant/accounts/{id}/entries", api.getAccountEntries)
+	merchantHandler("POST /v1/merchant/transfers", api.createTransfer)
+	merchantHandler("GET /v1/merchant/customers", api.getMerchantCustomers)
+	merchantHandler("POST /v1/merchant/customers", api.createMerchantCustomer)
+	merchantHandler("GET /v1/merchant/payment-intents", api.getMerchantPaymentIntents)
+	merchantHandler("POST /v1/merchant/payment-intents", api.createPaymentIntent)
+	merchantHandler("GET /v1/merchant/payment-intents/{id}", api.getPaymentIntent)
+	merchantHandler("POST /v1/merchant/payment-intents/{id}/confirm", api.confirmPaymentIntent)
+	merchantHandler("POST /v1/merchant/payment-intents/{id}/cancel", api.cancelPaymentIntent)
 	return mux
 }
 
@@ -196,8 +212,35 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 	if request.AllowPositiveBalance != nil {
 		allowPositive = *request.AllowPositiveBalance
 	}
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
+	defer tx.Rollback(context.Background())
+
+	merchantID, scoped := merchantIDFromRequest(r)
+	if !scoped {
+		if err := tx.QueryRow(ctx, `SELECT id FROM pgledger_merchants WHERE is_legacy`).Scan(&merchantID.ID); err != nil {
+			writeDatabaseUnavailable(w, err)
+			return
+		}
+	}
+	if request.CustomerID != "" {
+		var customerExists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pgledger_customers WHERE id = $1 AND merchant_id = $2)`,
+			request.CustomerID, merchantID.ID).Scan(&customerExists); err != nil {
+			writeDatabaseUnavailable(w, err)
+			return
+		}
+		if !customerExists {
+			writeError(w, http.StatusNotFound, "customer not found")
+			return
+		}
+	}
 	var result account
-	err := s.db.QueryRow(r.Context(), `
+	err = tx.QueryRow(ctx, `
 		SELECT id, name, currency, balance::text, version, allow_negative_balance,
 		allow_positive_balance, metadata, created_at, updated_at
 		FROM pgledger_create_account($1, $2, $3, $4, $5::jsonb)`,
@@ -210,16 +253,34 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 		writeDatabaseError(w, err)
 		return
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO pgledger_account_owners (account_id, merchant_id, customer_id) VALUES ($1, $2, NULLIF($3, ''))
+		ON CONFLICT (account_id) DO UPDATE SET merchant_id = EXCLUDED.merchant_id, customer_id = EXCLUDED.customer_id`,
+		result.ID, merchantID.ID, request.CustomerID); err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
 	writeJSON(w, http.StatusCreated, result)
 }
 
 func (s *server) getAccount(w http.ResponseWriter, r *http.Request) {
 	var result account
-	err := s.db.QueryRow(r.Context(), `
+	merchantID, err := s.merchantScopeID(r)
+	if err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
+	err = s.db.QueryRow(r.Context(), `
 		SELECT id, name, currency, balance::text, version, allow_negative_balance,
 		allow_positive_balance, metadata, created_at, updated_at
 		FROM pgledger_accounts_view
-		WHERE id = $1`, r.PathValue("id")).Scan(
+		WHERE id = $1 AND EXISTS (
+			SELECT 1 FROM pgledger_account_owners owners
+			WHERE owners.account_id = pgledger_accounts_view.id AND owners.merchant_id = $2
+		)`, r.PathValue("id"), merchantID).Scan(
 		&result.ID, &result.Name, &result.Currency, &result.Balance, &result.Version,
 		&result.AllowNegativeBalance, &result.AllowPositiveBalance, &result.Metadata,
 		&result.CreatedAt, &result.UpdatedAt,
@@ -241,18 +302,25 @@ func (s *server) getAccounts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	merchantID, err := s.merchantScopeID(r)
+	if err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
 	rows, err := s.db.Query(r.Context(), `
 		SELECT a.id, a.name, a.currency, a.balance::text, a.version, a.allow_negative_balance,
 			a.allow_positive_balance, a.metadata, a.created_at, a.updated_at
 		FROM pgledger_accounts_view a
+		JOIN pgledger_account_owners owners ON owners.account_id = a.id
 		LEFT JOIN LATERAL (
 			SELECT MAX(created_at) AS last_transfer_at
 			FROM pgledger_transfers_view
 			WHERE from_account_id = a.id OR to_account_id = a.id
 		) activity ON TRUE
+		WHERE owners.merchant_id = $3
 		ORDER BY GREATEST(COALESCE(activity.last_transfer_at, a.created_at), a.created_at) DESC,
 			a.created_at DESC, a.id DESC
-		LIMIT $1 OFFSET $2`, limit, offset)
+		LIMIT $1 OFFSET $2`, limit, offset, merchantID)
 	if err != nil {
 		writeDatabaseUnavailable(w, err)
 		return
@@ -286,8 +354,16 @@ func (s *server) getAccountEntries(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	merchantID, err := s.merchantScopeID(r)
+	if err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
 	var exists bool
-	if err := s.db.QueryRow(r.Context(), "SELECT EXISTS (SELECT 1 FROM pgledger_accounts_view WHERE id = $1)", accountID).Scan(&exists); err != nil {
+	if err := s.db.QueryRow(r.Context(), `SELECT EXISTS (
+		SELECT 1 FROM pgledger_account_owners WHERE account_id = $1
+		AND merchant_id = $2
+	)`, accountID, merchantID).Scan(&exists); err != nil {
 		writeDatabaseUnavailable(w, err)
 		return
 	}
@@ -300,9 +376,12 @@ func (s *server) getAccountEntries(w http.ResponseWriter, r *http.Request) {
 		SELECT id, account_id, transfer_id, amount::text, account_previous_balance::text,
 		account_current_balance::text, account_version, created_at, event_at, metadata
 		FROM pgledger_entries_view
-		WHERE account_id = $1
+		WHERE account_id = $1 AND EXISTS (
+			SELECT 1 FROM pgledger_account_owners owners
+			WHERE owners.account_id = $1 AND owners.merchant_id = $4
+		)
 		ORDER BY account_version DESC
-		LIMIT $2 OFFSET $3`, accountID, limit, offset)
+		LIMIT $2 OFFSET $3`, accountID, limit, offset, merchantID)
 	if err != nil {
 		writeDatabaseUnavailable(w, err)
 		return
@@ -350,12 +429,29 @@ func (s *server) createTransfer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Idempotency-Key must be at most 255 bytes")
 		return
 	}
+	merchantID, err := s.merchantScopeID(r)
+	if err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
+	var ownedAccounts int
+	if err := s.db.QueryRow(r.Context(), `
+		SELECT count(*) FROM pgledger_account_owners
+		WHERE account_id = ANY($1::text[]) AND merchant_id = $2`,
+		[]string{request.FromAccountID, request.ToAccountID}, merchantID).Scan(&ownedAccounts); err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
+	if ownedAccounts != 2 {
+		writeError(w, http.StatusNotFound, "account not found")
+		return
+	}
 	var eventAt *time.Time
 	if request.EventAt != nil {
 		eventAt = request.EventAt
 	}
 	var result transfer
-	err := s.db.QueryRow(r.Context(), `
+	err = s.db.QueryRow(r.Context(), `
 		SELECT id, from_account_id, to_account_id, amount::text, created_at, event_at, metadata
 		FROM pgledger_create_transfer($1, $2, $3::numeric, $4, $5::jsonb, $6)`,
 		request.FromAccountID, request.ToAccountID, request.Amount, eventAt,

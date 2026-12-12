@@ -114,7 +114,8 @@ func (limiter *writeRateLimiter) allow(client string) (bool, time.Duration) {
 func writeRateLimitMiddleware(next http.Handler, limiter *writeRateLimiter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || (r.URL.Path != "/v1/accounts" && r.URL.Path != "/v1/transfers" &&
-			!strings.HasPrefix(r.URL.Path, "/v1/payment-intents")) {
+			!strings.HasPrefix(r.URL.Path, "/v1/payment-intents") &&
+			!strings.HasPrefix(r.URL.Path, "/v1/merchant/")) {
 			next.ServeHTTP(w, r)
 			return
 		}
