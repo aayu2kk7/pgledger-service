@@ -113,13 +113,11 @@ Revoke a destination using `pgledger-admin revoke-webhook --endpoint-id <endpoin
 
 The dashboard is a UI for the merchant API, not a human sign-in system. Deployments with Basic Auth still require those demo credentials to load the site, followed by a merchant API key to access merchant-scoped data. OAuth/OIDC user login and a self-service key-management screen are not implemented.
 
-#### Remaining roadmap
+#### Failure demonstrations
 
-Remaining roadmap:
+The local PostgreSQL integration tests cover payment-intent idempotency and repeated confirmation, concurrent transfers against an overdraft-blocked account, terminal failed and cancelled intent behavior, signed webhook retry after an HTTP 503, and reconciliation detection of manually altered account balances. Run the intent failure/cancellation scenario with `cd go; mise exec -- go test ./cmd/pgledger-api -run '^TestPaymentIntentFailureAndCancellationHTTP$' -count=1`; run the reconciliation tamper scenario with `cd go; mise exec -- go test ./cmd/pgledger-reconcile -run '^TestCollectReportDetectsAccountBalanceTampering$' -count=1`. These tests write deliberately test-scoped records; run them only against the local development/test database, never against the hosted demo or production data.
 
-1. **Failure demonstrations:** add reproducible checks for idempotent retries, concurrent balance-limited payments, failed/cancelled intents, webhook retry behavior, and reconciliation detection of deliberately corrupted test data in an isolated database. Never inject corruption into the live demo database.
-
-The idempotent payment-intent retry, repeated confirmation, concurrent overdraft protection, clean reconciliation scan, and merchant data isolation have been exercised. The merchant dashboard and API code are implemented, and migration `002_merchant_ownership.sql` passed on a disposable Neon branch copied from production. Migration `003_webhooks_outbox.sql` was applied to a disposable local database; the webhook integration check verified transactional event creation, signed delivery, and retry after an HTTP 503. The API integration-test package passed against that database. These webhook changes have not been applied to the hosted demo. Expanded failure demonstrations remain future work.
+The idempotent payment-intent retry, repeated confirmation, concurrent overdraft protection, clean reconciliation scan, and merchant data isolation have also been exercised. Migration `002_merchant_ownership.sql` passed on a disposable Neon branch copied from production. Migration `003_webhooks_outbox.sql` was applied to a disposable local database; the webhook integration check verified transactional event creation, signed delivery, and retry after an HTTP 503. The webhook migration and worker have not been applied to the hosted demo. The sample hosted service remains a payment-flow simulator and does not connect to a card processor.
 
 For the local Compose database, apply the migration from the repository root with:
 

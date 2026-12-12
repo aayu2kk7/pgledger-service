@@ -497,6 +497,102 @@ func TestDemoPageServed(t *testing.T) {
 	}
 }
 
+func TestPaymentIntentFailureAndCancellationHTTP(t *testing.T) {
+	db := testDatabase(t)
+	handler := newHandler(db)
+	nameSuffix := fmt.Sprintf("%d", time.Now().UnixNano())
+
+	blockedSource := testhelpers.QueryOne[testhelpers.Account](t, db,
+		"SELECT * FROM pgledger_create_account($1, $2, false)", "api-intent-blocked-"+nameSuffix, "USD")
+	blockedDestination := testhelpers.CreateAccount(t, db, "api-intent-blocked-destination-"+nameSuffix, "USD")
+	failedIntent := createTestPaymentIntent(t, handler, blockedSource.ID, blockedDestination.ID,
+		"failed-intent-"+nameSuffix)
+	failedResponse := postTestPaymentIntent(t, handler, failedIntent.ID, "confirm")
+	if failedResponse.Code != http.StatusOK {
+		t.Fatalf("confirm blocked intent: expected status %d, got %d: %s", http.StatusOK, failedResponse.Code, failedResponse.Body.String())
+	}
+	var failed paymentIntent
+	if err := json.NewDecoder(failedResponse.Body).Decode(&failed); err != nil {
+		t.Fatalf("decode failed intent: %v", err)
+	}
+	if failed.Status != "failed" || failed.FailureReason == nil || failed.TransferID != nil {
+		t.Fatalf("expected terminal failed intent without a ledger transfer, got %+v", failed)
+	}
+	retryFailedResponse := postTestPaymentIntent(t, handler, failedIntent.ID, "confirm")
+	var retryFailed paymentIntent
+	if err := json.NewDecoder(retryFailedResponse.Body).Decode(&retryFailed); err != nil {
+		t.Fatalf("decode retried failed intent: %v", err)
+	}
+	if retryFailedResponse.Code != http.StatusOK || retryFailed.Status != "failed" || retryFailed.TransferID != nil {
+		t.Fatalf("retrying a failed intent must not post a transfer: HTTP %d, %+v", retryFailedResponse.Code, retryFailed)
+	}
+
+	cancelSource := testhelpers.CreateAccount(t, db, "api-intent-cancel-source-"+nameSuffix, "USD")
+	cancelDestination := testhelpers.CreateAccount(t, db, "api-intent-cancel-destination-"+nameSuffix, "USD")
+	cancelledIntent := createTestPaymentIntent(t, handler, cancelSource.ID, cancelDestination.ID,
+		"cancelled-intent-"+nameSuffix)
+	cancelResponse := postTestPaymentIntent(t, handler, cancelledIntent.ID, "cancel")
+	if cancelResponse.Code != http.StatusOK {
+		t.Fatalf("cancel pending intent: expected status %d, got %d: %s", http.StatusOK, cancelResponse.Code, cancelResponse.Body.String())
+	}
+	var cancelled paymentIntent
+	if err := json.NewDecoder(cancelResponse.Body).Decode(&cancelled); err != nil {
+		t.Fatalf("decode cancelled intent: %v", err)
+	}
+	if cancelled.Status != "cancelled" || cancelled.TransferID != nil {
+		t.Fatalf("expected cancelled intent without a ledger transfer, got %+v", cancelled)
+	}
+
+	confirmCancelled := postTestPaymentIntent(t, handler, cancelledIntent.ID, "confirm")
+	var stillCancelled paymentIntent
+	if err := json.NewDecoder(confirmCancelled.Body).Decode(&stillCancelled); err != nil {
+		t.Fatalf("decode confirmed cancelled intent: %v", err)
+	}
+	if confirmCancelled.Code != http.StatusOK || stillCancelled.Status != "cancelled" || stillCancelled.TransferID != nil {
+		t.Fatalf("confirming a cancelled intent must remain a no-op: HTTP %d, %+v", confirmCancelled.Code, stillCancelled)
+	}
+
+	for _, accountID := range []string{blockedSource.ID, cancelSource.ID} {
+		var transferCount int
+		if err := db.QueryRow(t.Context(),
+			"SELECT count(*) FROM pgledger_transfers_view WHERE from_account_id = $1", accountID).Scan(&transferCount); err != nil {
+			t.Fatalf("count transfers for account %s: %v", accountID, err)
+		}
+		if transferCount != 0 {
+			t.Errorf("expected no ledger transfers from %s, got %d", accountID, transferCount)
+		}
+	}
+}
+
+func createTestPaymentIntent(t *testing.T, handler http.Handler, fromID, toID, key string) paymentIntent {
+	t.Helper()
+	body, err := json.Marshal(paymentIntentRequest{FromAccountID: fromID, ToAccountID: toID, Amount: "5.00"})
+	if err != nil {
+		t.Fatalf("encode payment intent request: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/payment-intents", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", key)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create payment intent: expected status %d, got %d: %s", http.StatusCreated, response.Code, response.Body.String())
+	}
+	var result paymentIntent
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatalf("decode created payment intent: %v", err)
+	}
+	return result
+}
+
+func postTestPaymentIntent(t *testing.T, handler http.Handler, id, action string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/v1/payment-intents/"+id+"/"+action, nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
+}
+
 func testDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	db, err := testhelpers.Connect(t.Context())
