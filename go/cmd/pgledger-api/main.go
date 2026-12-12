@@ -20,6 +20,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pgr0ss/pgledger/internal/dburl"
+	"github.com/pgr0ss/pgledger/internal/webhooksecret"
+	"github.com/pgr0ss/pgledger/internal/webhookworker"
 )
 
 //go:embed web/*
@@ -111,6 +113,21 @@ func main() {
 	defer db.Close()
 	if err := db.Ping(ctx); err != nil {
 		log.Fatalf("ping PostgreSQL: %v", err)
+	}
+	if encodedKey := strings.TrimSpace(os.Getenv("PGLEDGER_WEBHOOK_ENCRYPTION_KEY")); encodedKey != "" {
+		key, err := webhooksecret.ParseKey(encodedKey)
+		if err != nil {
+			log.Fatalf("parse webhook encryption key: %v", err)
+		}
+		worker := webhookworker.New(db, key)
+		go func() {
+			if err := worker.Run(ctx, time.Second); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("webhook worker stopped: %v", err)
+			}
+		}()
+		log.Printf("webhook delivery enabled in API process")
+	} else {
+		log.Printf("webhook delivery disabled: PGLEDGER_WEBHOOK_ENCRYPTION_KEY is not set")
 	}
 
 	addr := os.Getenv("LISTEN_ADDR")
