@@ -161,6 +161,10 @@ func newHandler(db *pgxpool.Pool) http.Handler {
 	mux.HandleFunc("GET /v1/accounts/{id}", api.getAccount)
 	mux.HandleFunc("GET /v1/accounts/{id}/entries", api.getAccountEntries)
 	mux.HandleFunc("POST /v1/transfers", api.createTransfer)
+	mux.HandleFunc("POST /v1/payment-intents", api.createPaymentIntent)
+	mux.HandleFunc("GET /v1/payment-intents/{id}", api.getPaymentIntent)
+	mux.HandleFunc("POST /v1/payment-intents/{id}/confirm", api.confirmPaymentIntent)
+	mux.HandleFunc("POST /v1/payment-intents/{id}/cancel", api.cancelPaymentIntent)
 	return mux
 }
 

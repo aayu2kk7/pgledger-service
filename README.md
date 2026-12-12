@@ -52,6 +52,14 @@ The API is a Go service built with Docker, not a Node application; the root `pac
 
 `POST /v1/accounts` accepts `name`, `currency`, optional `allow_negative_balance`, optional `allow_positive_balance`, and optional `metadata`. `GET /v1/accounts` sorts by each account's latest transfer or creation time so recently used and newly created accounts appear first; `GET /v1/accounts/{id}` returns one account and its current balance; `GET /v1/accounts/{id}/entries` returns ledger entries. List and entry routes accept `limit` (default 100, maximum 200) and `offset`; entry pages contain the most recent entries in account-version order. `POST /v1/transfers` accepts `from_account_id`, `to_account_id`, `amount` as a decimal string, optional RFC 3339 `event_at`, optional `metadata`, and a required `Idempotency-Key` header. Keys are mandatory so API retries cannot silently create duplicate transfers; PostgreSQL remains the source of truth for matching, replay, and mismatched-key rejection. Amounts are strings so clients can avoid floating point rounding. `GET /healthz` checks database connectivity.
 
+Payment intents are an application layer above the ledger. First apply `go/cmd/pgledger-api/migrations/001_payment_intents.sql` to a database after `pgledger.sql`. `POST /v1/payment-intents` accepts the account IDs and decimal amount, and requires `Idempotency-Key`; it creates a `pending` intent without moving funds. `GET /v1/payment-intents/{id}` reads its current state. `POST /v1/payment-intents/{id}/confirm` atomically posts one ledger transfer and marks the intent `succeeded`; repeating confirmation returns the existing terminal state. A ledger business rejection marks it `failed`. `POST /v1/payment-intents/{id}/cancel` changes a pending intent to `cancelled`; succeeded, failed, and cancelled intents cannot be cancelled. The ledger transfer uses a stable intent-derived idempotency key, so retries cannot post the same payment twice. This is a payment-flow simulator; it does not connect to a card processor or handle real payment credentials.
+
+For the local Compose database, apply the migration from the repository root with:
+
+```powershell
+docker compose exec --no-TTY postgres psql -U pgledger -d pgledger -v ON_ERROR_STOP=1 -f /code/go/cmd/pgledger-api/migrations/001_payment_intents.sql
+```
+
 Example transfer request:
 
 ```sh
@@ -61,7 +69,7 @@ curl -X POST http://localhost:8080/v1/transfers \
   -d '{"from_account_id":"pgla_…","to_account_id":"pgla_…","amount":"12.34"}'
 ```
 
-Create endpoints return `201`; read endpoints return `200`. Errors use a JSON `error` field: `400` for malformed requests, `404` when an account does not exist, `422` when the ledger rejects a write, and `503` when the database cannot serve a read or health check.
+Create endpoints return `201`; read endpoints return `200`. Replaying a payment-intent creation with the same key and request returns `200`; using that key with a different request returns `409`. Errors use a JSON `error` field: `400` for malformed requests, `404` when a resource does not exist, `409` for an invalid state transition, `422` when the ledger rejects a transfer, and `503` when the database cannot serve a request.
 
 To measure the HTTP path against local PostgreSQL data, start the API with a higher write limit in the API terminal, then run the load checker from a second terminal. The default limit (30-request burst, 120 requests per minute) stays enabled unless explicitly overridden.
 
