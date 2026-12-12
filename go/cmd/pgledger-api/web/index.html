@@ -21,7 +21,10 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--paper); color: var(--ink); }
-    header { background: #101b22; color: #f5fbf8; padding: 28px max(24px, calc((100vw - 1120px) / 2)); }
+    header { background: #101b22; color: #f5fbf8; padding: 24px max(24px, calc((100vw - 1120px) / 2)); }
+    .header-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .header-link { color: #dff2e9; font-size: 12px; font-weight: 700; text-decoration: none; }
+    .header-link:hover { color: white; text-decoration: underline; }
     .brand { display: flex; align-items: center; gap: 12px; }
     .mark { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: #b5e6cf; color: #123b30; font-weight: 800; }
     h1 { margin: 0; font-size: 19px; letter-spacing: -.03em; }
@@ -92,7 +95,10 @@
 </head>
 <body>
   <header>
-    <div class="brand"><div class="mark" aria-hidden="true">P</div><h1>pgledger</h1></div>
+      <div class="header-bar">
+        <div class="brand"><div class="mark" aria-hidden="true">P</div><h1>pgledger</h1></div>
+        <a class="header-link" href="/merchant.html">Merchant workspace →</a>
+      </div>
     <p>PostgreSQL ledger · local API demo</p>
   </header>
   <main>

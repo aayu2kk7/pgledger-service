@@ -21,6 +21,29 @@ type merchantCustomer struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+type merchantProfile struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+func (s *server) getMerchantProfile(w http.ResponseWriter, r *http.Request) {
+	principal, ok := merchantIDFromRequest(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "merchant API key required")
+		return
+	}
+	var result merchantProfile
+	result.Role = principal.Role
+	err := s.db.QueryRow(r.Context(), `
+		SELECT id, name FROM pgledger_merchants WHERE id = $1`, principal.ID).Scan(&result.ID, &result.Name)
+	if err != nil {
+		writeDatabaseUnavailable(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *server) createMerchantCustomer(w http.ResponseWriter, r *http.Request) {
 	principal, ok := merchantIDFromRequest(r)
 	if !ok {

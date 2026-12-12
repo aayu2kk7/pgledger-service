@@ -58,7 +58,7 @@ Live smoke test on the protected Render demo: creating an intent and retrying wi
 
 #### Merchant-scoped API
 
-Migration `002_merchant_ownership.sql` adds merchants, customers, merchant API keys, account ownership, and merchant ownership on payment intents. Existing data is assigned to a legacy demo merchant. Existing Basic Auth routes stay scoped to that legacy demo tenant. New merchant routes use a merchant API key, and merchant reads/writes are scoped to the authenticated merchant. Keys are random, shown once by the admin command, and stored only as SHA-256 hashes. `merchant` keys can read and write; `viewer` keys are read-only.
+Migration `002_merchant_ownership.sql` adds merchants, customers, merchant API keys, account ownership, and merchant ownership on payment intents. Migration `003_webhooks_outbox.sql` adds webhook endpoints, an event outbox, and delivery records. Existing data is assigned to a legacy demo merchant. Existing Basic Auth routes stay scoped to that legacy demo tenant. New merchant routes use a merchant API key, and merchant reads/writes are scoped to the authenticated merchant. Keys are random, shown once by the admin command, and stored only as SHA-256 hashes. `merchant` keys can read and write; `viewer` keys are read-only.
 
 Provision a merchant and its first key after applying both migrations:
 
@@ -72,28 +72,61 @@ The command prints the merchant ID and plaintext API key once. Save the key in a
 
 Merchant endpoints require `Authorization: Bearer plmk_<key-id>.<secret>`:
 
+- `GET /v1/merchant/profile` returns the authenticated merchant ID, display name, and key role so a client can present the correct merchant and read-only experience.
 - `POST /v1/merchant/customers` creates a customer from `external_id` and `name`; `GET /v1/merchant/customers` lists only that merchant's customers.
 - `POST /v1/merchant/accounts` creates an owned account and optionally accepts `customer_id`; `GET /v1/merchant/accounts`, `GET /v1/merchant/accounts/{id}`, and `GET /v1/merchant/accounts/{id}/entries` return only accounts and entries owned by that merchant.
 - `POST /v1/merchant/transfers` only transfers between accounts owned by the authenticated merchant and requires `Idempotency-Key`.
 - `POST /v1/merchant/payment-intents` accepts the payment fields plus optional `customer_id`; `GET /v1/merchant/payment-intents` lists that merchant's history. Read, confirm, and cancel routes use the same ownership checks as their `/v1/payment-intents` counterparts.
+- `GET /v1/merchant/webhook-deliveries` lists only this merchant's recent event deliveries, including status, attempt count, response code, and last error.
 
-The embedded page and existing Basic Auth API remain the legacy demo interface, not a merchant portal. Signed outbound webhooks, an outbox with retries, and a merchant dashboard are not implemented yet.
+The legacy ledger playground remains available at `/`. The merchant workspace is available at `/merchant.html`; it accepts an existing merchant API key, then shows that merchant's accounts, customers, payment intents, ledger entries, and webhook delivery history. It can create accounts and customers, create pending payment intents, and confirm or cancel pending intents. The key is held only in page memory and cleared on disconnect or reload; it is not written to browser storage. Use a test key, and do not enter production keys on shared computers. Key creation and revocation remain admin operations through `pgledger-admin`, not browser actions. This is a payment-flow simulator and does not contact a card processor.
+
+#### Signed webhook delivery
+
+Apply `003_webhooks_outbox.sql` after migrations `001` and `002`. A database trigger records `payment_intent.created`, `payment_intent.succeeded`, `payment_intent.failed`, and `payment_intent.cancelled` events in the same transaction as each payment-intent insert or status change. Matching delivery rows are created in that transaction too. A separate worker sends the stored JSON payload as an HTTPS POST, signed with HMAC-SHA256. The receiver gets `X-Pgledger-Event`, `X-Pgledger-Delivery`, and `X-Pgledger-Signature: t=<unix-seconds>,v1=<hex>` headers. Signatures are computed over `<timestamp>.<raw-request-body>`; receivers should compare signatures in constant time and reject timestamps outside a short replay window.
+
+The worker uses PostgreSQL row locking so multiple worker processes do not claim the same delivery at once. It retries failures with exponential backoff (1, 2, 4... seconds, capped at 15 minutes), up to eight attempts; exhausted deliveries become `failed`. This is at-least-once delivery: if the receiver accepts an event but the worker loses its connection before recording success, a retry can send that event again. Receivers should deduplicate by `X-Pgledger-Delivery` or the event `id`. The worker follows no redirects and resolves destinations itself, rejecting private, loopback, and link-local IP addresses to reduce SSRF risk.
+
+Set `PGLEDGER_WEBHOOK_ENCRYPTION_KEY` to a base64-encoded random 32-byte key in the admin and worker environments. Keep it outside the repository and back it up securely: without it, existing endpoint secrets cannot be decrypted. For example, in PowerShell:
+
+```powershell
+$bytes = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+$env:PGLEDGER_WEBHOOK_ENCRYPTION_KEY = [Convert]::ToBase64String($bytes)
+```
+
+Create an endpoint from the Go module directory. The endpoint must use HTTPS, and the signing secret is printed once; provide it to the receiver through a secret manager:
+
+```powershell
+Set-Location C:\Pg_ledger\pgledgercx\go
+$env:DATABASE_URL = 'postgres://pgledger:pgledger@localhost:5432/pgledger?sslmode=disable'
+mise exec -- go run ./cmd/pgledger-admin create-webhook --merchant-id <merchant-id> --url https://receiver.example/webhooks/pgledger
+```
+
+Run one worker process (or multiple) alongside the API:
+
+```powershell
+mise exec -- go run ./cmd/pgledger-webhook-worker --interval 1s
+```
+
+Revoke a destination using `pgledger-admin revoke-webhook --endpoint-id <endpoint-id>`. Delivery status is visible in the merchant workspace after refresh. Revoking an endpoint marks its undelivered work as failed rather than leaving it queued.
+
+The dashboard is a UI for the merchant API, not a human sign-in system. Deployments with Basic Auth still require those demo credentials to load the site, followed by a merchant API key to access merchant-scoped data. OAuth/OIDC user login and a self-service key-management screen are not implemented.
 
 #### Remaining roadmap
 
-Suggested order for expanding it:
+Remaining roadmap:
 
-1. **Merchant dashboard:** add a small authenticated UI to create payment intents, confirm/cancel them, inspect status/history, and view account balances and ledger entries through the merchant-scoped API.
-2. **Reliable webhooks:** write payment state changes and webhook events to an outbox in the same database transaction; deliver signed events asynchronously with bounded retries, backoff, and visible delivery status.
-3. **Failure demonstrations:** add reproducible checks for idempotent retries, concurrent balance-limited payments, failed/cancelled intents, webhook retry behavior, and reconciliation detection of deliberately corrupted test data in an isolated database. Never inject corruption into the live demo database.
+1. **Failure demonstrations:** add reproducible checks for idempotent retries, concurrent balance-limited payments, failed/cancelled intents, webhook retry behavior, and reconciliation detection of deliberately corrupted test data in an isolated database. Never inject corruption into the live demo database.
 
-The idempotent payment-intent retry, repeated confirmation, concurrent overdraft protection, and clean reconciliation scan have already been exercised. Merchant data ownership and key-based roles are now implemented in the code, but the new migration and API version have not yet been applied to the hosted demo. The dashboard, webhooks, and deliberate-corruption scenarios remain future work.
+The idempotent payment-intent retry, repeated confirmation, concurrent overdraft protection, clean reconciliation scan, and merchant data isolation have been exercised. The merchant dashboard and API code are implemented, and migration `002_merchant_ownership.sql` passed on a disposable Neon branch copied from production. Migration `003_webhooks_outbox.sql` was applied to a disposable local database; the webhook integration check verified transactional event creation, signed delivery, and retry after an HTTP 503. The API integration-test package passed against that database. These webhook changes have not been applied to the hosted demo. Expanded failure demonstrations remain future work.
 
 For the local Compose database, apply the migration from the repository root with:
 
 ```powershell
 docker compose exec --no-TTY postgres psql -U pgledger -d pgledger -v ON_ERROR_STOP=1 -f /code/go/cmd/pgledger-api/migrations/001_payment_intents.sql
 docker compose exec --no-TTY postgres psql -U pgledger -d pgledger -v ON_ERROR_STOP=1 -f /code/go/cmd/pgledger-api/migrations/002_merchant_ownership.sql
+docker compose exec --no-TTY postgres psql -U pgledger -d pgledger -v ON_ERROR_STOP=1 -f /code/go/cmd/pgledger-api/migrations/003_webhooks_outbox.sql
 ```
 
 Example transfer request:

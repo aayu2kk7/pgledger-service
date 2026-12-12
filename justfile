@@ -21,6 +21,7 @@ dbload:
       -f /code/pgledger.sql \
       -f /code/go/cmd/pgledger-api/migrations/001_payment_intents.sql \
       -f /code/go/cmd/pgledger-api/migrations/002_merchant_ownership.sql \
+      -f /code/go/cmd/pgledger-api/migrations/003_webhooks_outbox.sql \
       {{ dbname }}
 
 dbreset: dbclean dbload

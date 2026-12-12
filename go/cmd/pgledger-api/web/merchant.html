@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b22">
+  <title>pgledger · merchant workspace</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17272e;
+      --muted: #63737a;
+      --line: #dce5e5;
+      --paper: #f4f7f5;
+      --card: #fff;
+      --green: #176b54;
+      --green-dark: #105541;
+      --mint: #dff2e9;
+      --red: #a03d36;
+      --amber: #765d19;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    header { background: #101b22; color: #f5fbf8; padding: 24px max(24px, calc((100vw - 1120px) / 2)); }
+    .header-bar, .brand, .header-actions { display: flex; align-items: center; }
+    .header-bar { justify-content: space-between; gap: 16px; }
+    .brand { gap: 12px; }
+    .mark { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: #b5e6cf; color: #123b30; font-weight: 800; }
+    h1 { margin: 0; font-size: 19px; letter-spacing: -.03em; }
+    header p { margin: 6px 0 0 50px; color: #b8c8c6; font-size: 13px; }
+    a { color: var(--green); }
+    .header-link { color: #dff2e9; font-size: 12px; font-weight: 700; text-decoration: none; }
+    .header-link:hover { color: white; text-decoration: underline; }
+    main { width: min(1120px, calc(100% - 40px)); margin: 32px auto 64px; }
+    .intro { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
+    .eyebrow { color: var(--green); font-size: 11px; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; }
+    h2 { margin: 7px 0 0; font-size: clamp(24px, 3vw, 34px); letter-spacing: -.045em; }
+    .intro p { margin: 8px 0 0; color: var(--muted); max-width: 650px; font-size: 14px; line-height: 1.55; }
+    .demo-label { flex: 0 0 auto; padding: 8px 11px; border: 1px solid #bcdcca; border-radius: 999px; background: var(--mint); color: #145b47; font-size: 12px; font-weight: 700; }
+    .notice { margin: 0 0 18px; padding: 12px 14px; border: 1px solid #e8d9ad; border-radius: 12px; background: #fff9e8; color: #675323; font-size: 13px; line-height: 1.55; }
+    .connect-card { max-width: 660px; margin: 28px auto; }
+    .grid { display: grid; grid-template-columns: minmax(280px, .8fr) minmax(0, 1.2fr); gap: 18px; align-items: start; }
+    .stack { display: grid; gap: 18px; }
+    .card { border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: 0 8px 24px #182e2810; }
+    .card-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; padding: 18px 18px 0; }
+    .card h3 { margin: 0; font-size: 16px; letter-spacing: -.02em; }
+    .sub { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .card-body { padding: 16px 18px 18px; }
+    form { display: grid; gap: 12px; }
+    label { display: grid; gap: 6px; color: #43545a; font-size: 12px; font-weight: 650; }
+    input, select { width: 100%; min-height: 42px; border: 1px solid #cbd7d8; border-radius: 9px; padding: 9px 11px; background: white; color: var(--ink); font: inherit; font-size: 14px; outline: none; }
+    input:focus, select:focus { border-color: #438d72; box-shadow: 0 0 0 3px #438d7220; }
+    input::placeholder { color: #98a6a9; }
+    button { min-height: 40px; border: 0; border-radius: 9px; padding: 9px 13px; background: var(--green); color: white; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+    button:hover { background: var(--green-dark); }
+    button:disabled { cursor: wait; opacity: .62; }
+    button.secondary { min-height: 34px; padding: 7px 10px; border: 1px solid var(--line); background: white; color: var(--ink); font-size: 12px; }
+    button.secondary:hover { background: #f1f6f3; }
+    button.danger { border: 1px solid #e8ceca; background: white; color: var(--red); }
+    button.danger:hover { background: #fff5f3; }
+    .button-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .message { min-height: 18px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .message.error { color: var(--red); }
+    .message.success { color: var(--green); }
+    .hint { color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+    .metric { padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: #fcfdfc; }
+    .metric strong { display: block; font-size: 22px; letter-spacing: -.04em; }
+    .metric span { color: var(--muted); font-size: 11px; }
+    .list { display: grid; gap: 9px; }
+    .item { padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: #fcfdfc; }
+    .item-top { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+    .item-title { font-size: 13px; font-weight: 750; }
+    .item-value { font-size: 15px; font-weight: 750; }
+    .item-meta { margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+    .badge { display: inline-flex; padding: 4px 7px; border-radius: 999px; background: #eef4f1; color: #49645a; font-size: 10px; font-weight: 750; text-transform: uppercase; }
+    .badge.pending { background: #fff4d6; color: var(--amber); }
+    .badge.succeeded { background: var(--mint); color: #145b47; }
+    .badge.failed, .badge.cancelled { background: #f9e6e3; color: var(--red); }
+    .item-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+    .empty { padding: 18px 12px; border: 1px dashed #cbd7d8; border-radius: 11px; color: var(--muted); text-align: center; font-size: 12px; line-height: 1.5; }
+    .entries { margin-top: 18px; }
+    .entry { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; padding: 10px; border-radius: 9px; background: #f5f8f6; }
+    .entry + .entry { margin-top: 7px; }
+    .entry-title { font-size: 11px; font-weight: 700; overflow-wrap: anywhere; }
+    .entry-amount { font-size: 12px; font-weight: 750; }
+    .entry-meta { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
+    @media (max-width: 850px) {
+      header { padding: 20px; }
+      main { width: min(100% - 28px, 600px); margin-top: 24px; }
+      .intro { align-items: start; flex-direction: column; gap: 14px; }
+      .grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 480px) {
+      .form-row { grid-template-columns: 1fr; }
+      .metrics { gap: 6px; }
+      .metric { padding: 10px 8px; }
+      .metric strong { font-size: 19px; }
+      .card-head, .card-body { padding-left: 14px; padding-right: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-bar">
+      <div class="brand"><div class="mark" aria-hidden="true">P</div><h1>pgledger</h1></div>
+      <a class="header-link" href="/">← Ledger demo</a>
+    </div>
+    <p>Merchant workspace · scoped API access</p>
+  </header>
+  <main>
+    <section class="intro">
+      <div>
+        <div class="eyebrow">Merchant workspace</div>
+        <h2>Your payments, in one place.</h2>
+        <p>Connect with a merchant API key to manage accounts and customers, create payment intents, and inspect the ledger activity for this merchant.</p>
+      </div>
+      <div class="demo-label">TEST DATA ONLY</div>
+    </section>
+    <p class="notice"><strong>For this demo:</strong> Use a test merchant key. The key stays in this page’s memory and is cleared when you disconnect or reload. It is never saved in browser storage. Create or revoke keys with the admin command; this page does not issue keys. Do not paste a production key into a shared or public computer.</p>
+
+    <section id="connect-card" class="card connect-card">
+      <div class="card-head"><div><h3>Connect a merchant</h3><p class="sub">Your key identifies the merchant whose data the API returns.</p></div></div>
+      <div class="card-body">
+        <form id="connect-form">
+          <label>Merchant API key<input name="api_key" type="password" autocomplete="off" spellcheck="false" placeholder="plmk_…" required></label>
+          <div class="button-row"><button type="submit">Connect securely</button></div>
+          <div id="connect-message" class="message" role="status" aria-live="polite"></div>
+        </form>
+      </div>
+    </section>
+
+    <section id="workspace" hidden>
+      <div class="button-row" style="justify-content:space-between;margin-bottom:14px">
+        <div id="merchant-context" class="hint">Connected with a merchant-scoped key. All dashboard requests use the merchant API.</div>
+        <div class="button-row"><button id="refresh-all" class="secondary" type="button">Refresh data</button><button id="disconnect" class="secondary" type="button">Disconnect</button></div>
+      </div>
+      <p id="viewer-notice" class="notice" hidden>This key is read-only. You can inspect this merchant’s balances, customers, payments, and ledger entries; write requests are disabled.</p>
+      <div class="metrics" aria-label="Merchant data summary">
+        <div class="metric"><strong id="account-count">0</strong><span>Accounts</span></div>
+        <div class="metric"><strong id="customer-count">0</strong><span>Customers</span></div>
+        <div class="metric"><strong id="payment-count">0</strong><span>Payment intents</span></div>
+      </div>
+      <div class="grid">
+        <div class="stack">
+          <section class="card" data-write-control>
+            <div class="card-head"><div><h3>Create an account</h3><p class="sub">A new account starts at zero and belongs to this merchant.</p></div></div>
+            <div class="card-body">
+              <form id="account-form">
+                <label>Account name<input name="name" maxlength="200" placeholder="e.g. Store balance" required></label>
+                <label>Currency<input name="currency" maxlength="20" value="USD" required></label>
+                <label class="hint"><input name="allow_negative_balance" type="checkbox" style="width:16px;min-height:16px"> Allow negative balance</label>
+                <button type="submit">Create account</button>
+                <div id="account-message" class="message" role="status" aria-live="polite"></div>
+              </form>
+            </div>
+          </section>
+          <section class="card" data-write-control>
+            <div class="card-head"><div><h3>Add a customer</h3><p class="sub">Customer IDs are unique within this merchant.</p></div></div>
+            <div class="card-body">
+              <form id="customer-form">
+                <label>Customer reference<input name="external_id" maxlength="200" placeholder="e.g. customer-1042" required></label>
+                <label>Display name<input name="name" maxlength="200" placeholder="e.g. Sam Patel" required></label>
+                <button type="submit">Add customer</button>
+                <div id="customer-message" class="message" role="status" aria-live="polite"></div>
+              </form>
+            </div>
+          </section>
+          <section class="card" data-write-control>
+            <div class="card-head"><div><h3>Create a payment</h3><p class="sub">First create a pending intent, then confirm it to post one ledger transfer.</p></div></div>
+            <div class="card-body">
+              <form id="payment-form">
+                <label>From account<select name="from_account_id" required><option value="">Load accounts first</option></select></label>
+                <label>To account<select name="to_account_id" required><option value="">Load accounts first</option></select></label>
+                <label>Customer (optional)<select name="customer_id"><option value="">No customer</option></select></label>
+                <label>Amount<input name="amount" inputmode="decimal" placeholder="25.00" required></label>
+                <label>Retry key<input name="idempotency_key" readonly></label>
+                <div class="hint">The same key is kept after a failed request so you can safely retry it. If you change the payment details, generate a new key.</div>
+                <div class="button-row"><button type="button" id="new-idempotency-key" class="secondary">Generate new retry key</button><button type="submit">Create payment intent</button></div>
+                <div id="payment-message" class="message" role="status" aria-live="polite"></div>
+              </form>
+            </div>
+          </section>
+        </div>
+        <div class="stack">
+          <section class="card">
+            <div class="card-head"><div><h3>Accounts & balances</h3><p class="sub">Only accounts assigned to this merchant appear here.</p></div></div>
+            <div class="card-body"><div id="accounts" class="list"><div class="empty">Connect to load accounts.</div></div></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><div><h3>Customers</h3><p class="sub">Only customers belonging to this merchant appear here.</p></div></div>
+            <div class="card-body"><div id="customers" class="list"><div class="empty">Connect to load customers.</div></div></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><div><h3>Payment history</h3><p class="sub">Pending intents can be confirmed or cancelled. Confirmation posts to the ledger.</p></div></div>
+            <div class="card-body"><div id="payments" class="list"><div class="empty">Connect to load payment history.</div></div></div>
+          </section>
+          <section class="card">
+            <div class="card-head"><div><h3>Webhook delivery history</h3><p class="sub">Signed payment updates are queued with the payment change and retried when a receiver is unavailable.</p></div></div>
+            <div class="card-body"><div id="webhook-deliveries" class="list"><div class="empty">Connect to load webhook delivery history.</div></div></div>
+          </section>
+          <section class="card entries">
+            <div class="card-head"><div><h3 id="entries-title">Ledger entries</h3><p class="sub">Select an account to see its debit and credit history.</p></div></div>
+            <div class="card-body"><div id="entries"><div class="empty">Choose “View entries” on an account.</div></div></div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const connectForm = document.querySelector('#connect-form');
+    const accountForm = document.querySelector('#account-form');
+    const customerForm = document.querySelector('#customer-form');
+    const paymentForm = document.querySelector('#payment-form');
+    const accountList = document.querySelector('#accounts');
+    const customerList = document.querySelector('#customers');
+    const paymentList = document.querySelector('#payments');
+    const webhookList = document.querySelector('#webhook-deliveries');
+    const entriesList = document.querySelector('#entries');
+    let merchantKey = '';
+    let accounts = [];
+    let customers = [];
+    let payments = [];
+    let webhookDeliveries = [];
+
+    function setMessage(id, text, kind = '') {
+      const node = document.getElementById(id);
+      node.textContent = text;
+      node.className = `message ${kind}`.trim();
+    }
+
+    function makeNode(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = text;
+      return node;
+    }
+
+    function addText(parent, tag, className, text) {
+      const node = makeNode(tag, className, text);
+      parent.append(node);
+      return node;
+    }
+
+    async function api(path, options = {}, key = merchantKey) {
+      const headers = new Headers(options.headers || {});
+      headers.set('Authorization', `Bearer ${key}`);
+      if (options.body) headers.set('Content-Type', 'application/json');
+      const response = await fetch(path, { ...options, headers });
+      const text = await response.text();
+      let data = null;
+      if (text) {
+        try { data = JSON.parse(text); } catch { data = text; }
+      }
+      if (!response.ok) {
+        const error = new Error(data && data.error ? data.error : `Request failed (${response.status})`);
+        error.status = response.status;
+        throw error;
+      }
+      return data;
+    }
+
+    function showEmpty(parent, text) {
+      parent.replaceChildren(makeNode('div', 'empty', text));
+    }
+
+    function populateSelect(select, items, emptyLabel, labelFor) {
+      select.replaceChildren();
+      const empty = makeNode('option', '', emptyLabel);
+      empty.value = '';
+      select.append(empty);
+      for (const item of items) {
+        const option = makeNode('option', '', labelFor(item));
+        option.value = item.id;
+        select.append(option);
+      }
+    }
+
+    function renderAccounts() {
+      document.querySelector('#account-count').textContent = String(accounts.length);
+      if (!accounts.length) return showEmpty(accountList, 'No accounts yet. Create one to get started.');
+      accountList.replaceChildren();
+      for (const account of accounts) {
+        const card = makeNode('article', 'item');
+        const top = makeNode('div', 'item-top');
+        addText(top, 'div', 'item-title', account.name);
+        addText(top, 'span', 'badge', account.currency);
+        card.append(top);
+        addText(card, 'div', 'item-value', `${account.balance} ${account.currency}`);
+        addText(card, 'div', 'item-meta', `${account.id} · version ${account.version} · overdraft ${account.allow_negative_balance ? 'allowed' : 'blocked'}`);
+        const actions = makeNode('div', 'item-actions');
+        const entriesButton = makeNode('button', 'secondary', 'View entries');
+        entriesButton.type = 'button';
+        entriesButton.addEventListener('click', () => loadEntries(account));
+        actions.append(entriesButton);
+        card.append(actions);
+        accountList.append(card);
+      }
+    }
+
+    function renderCustomers() {
+      document.querySelector('#customer-count').textContent = String(customers.length);
+      populateSelect(paymentForm.elements.customer_id, customers, 'No customer', customer => `${customer.name} (${customer.external_id})`);
+      if (!customers.length) return showEmpty(customerList, 'No customers have been added yet.');
+      customerList.replaceChildren();
+      for (const customer of customers) {
+        const card = makeNode('article', 'item');
+        addText(card, 'div', 'item-title', customer.name);
+        addText(card, 'div', 'item-meta', `${customer.external_id} · ${customer.id}`);
+        customerList.append(card);
+      }
+    }
+
+    function renderPayments() {
+      document.querySelector('#payment-count').textContent = String(payments.length);
+      if (!payments.length) return showEmpty(paymentList, 'No payment intents yet. Create one to see the payment flow.');
+      const names = new Map(accounts.map(account => [account.id, account.name]));
+      paymentList.replaceChildren();
+      for (const payment of payments) {
+        const card = makeNode('article', 'item');
+        const top = makeNode('div', 'item-top');
+        addText(top, 'div', 'item-title', `${payment.amount} ${payment.currency}`);
+        addText(top, 'span', `badge ${payment.status}`, payment.status);
+        card.append(top);
+        addText(card, 'div', 'item-meta', `${names.get(payment.from_account_id) || payment.from_account_id} → ${names.get(payment.to_account_id) || payment.to_account_id}`);
+        addText(card, 'div', 'item-meta', `${payment.id} · ${new Date(payment.created_at).toLocaleString()}`);
+        if (payment.ledger_transfer_id) addText(card, 'div', 'item-meta', `Ledger transfer: ${payment.ledger_transfer_id}`);
+        if (payment.failure_reason) addText(card, 'div', 'item-meta', `Failure: ${payment.failure_reason}`);
+        if (payment.status === 'pending') {
+          const actions = makeNode('div', 'item-actions');
+          const confirm = makeNode('button', '', 'Confirm payment');
+          confirm.type = 'button';
+          confirm.addEventListener('click', () => changePaymentState(payment.id, 'confirm'));
+          const cancel = makeNode('button', 'secondary danger', 'Cancel');
+          cancel.type = 'button';
+          cancel.addEventListener('click', () => changePaymentState(payment.id, 'cancel'));
+          actions.append(confirm, cancel);
+          card.append(actions);
+        }
+        paymentList.append(card);
+      }
+    }
+
+    function renderWebhookDeliveries() {
+      if (!webhookDeliveries.length) return showEmpty(webhookList, 'No webhook deliveries yet. Configure an endpoint with pgledger-admin, then create or update a payment intent.');
+      webhookList.replaceChildren();
+      for (const delivery of webhookDeliveries) {
+        const card = makeNode('article', 'item');
+        const top = makeNode('div', 'item-top');
+        addText(top, 'div', 'item-title', delivery.event_type);
+        addText(top, 'span', `badge ${delivery.status}`, delivery.status);
+        card.append(top);
+        addText(card, 'div', 'item-meta', `Payment ${delivery.payment_intent_id} · ${delivery.attempts} attempt${delivery.attempts === 1 ? '' : 's'}`);
+        if (delivery.http_status) addText(card, 'div', 'item-meta', `Receiver response: HTTP ${delivery.http_status}`);
+        if (delivery.last_error) addText(card, 'div', 'item-meta', `Latest issue: ${delivery.last_error}`);
+        if (delivery.delivered_at) addText(card, 'div', 'item-meta', `Delivered ${new Date(delivery.delivered_at).toLocaleString()}`);
+        webhookList.append(card);
+      }
+    }
+
+    async function refreshAll() {
+      const [nextAccounts, nextCustomers, nextPayments, nextWebhookDeliveries] = await Promise.all([
+        api('/v1/merchant/accounts'),
+        api('/v1/merchant/customers'),
+        api('/v1/merchant/payment-intents'),
+        api('/v1/merchant/webhook-deliveries'),
+      ]);
+      accounts = nextAccounts;
+      customers = nextCustomers;
+      payments = nextPayments;
+      webhookDeliveries = nextWebhookDeliveries;
+      renderAccounts();
+      renderCustomers();
+      renderPayments();
+      renderWebhookDeliveries();
+      populateSelect(paymentForm.elements.from_account_id, accounts, 'Choose a source account', account => `${account.name} · ${account.balance} ${account.currency}`);
+      populateSelect(paymentForm.elements.to_account_id, accounts, 'Choose a destination account', account => `${account.name} · ${account.balance} ${account.currency}`);
+    }
+
+    async function loadEntries(account) {
+      document.querySelector('#entries-title').textContent = `Entries · ${account.name}`;
+      entriesList.replaceChildren(makeNode('div', 'empty', 'Loading entries…'));
+      try {
+        const entries = await api(`/v1/merchant/accounts/${encodeURIComponent(account.id)}/entries`);
+        if (!entries.length) return showEmpty(entriesList, 'This account has no ledger entries yet.');
+        entriesList.replaceChildren();
+        for (const item of entries) {
+          const row = makeNode('div', 'entry');
+          addText(row, 'div', 'entry-title', `Transfer ${item.transfer_id}`);
+          const amount = makeNode('div', `entry-amount ${item.amount.startsWith('-') ? 'negative' : 'positive'}`, `${item.amount} ${account.currency}`);
+          row.append(amount);
+          addText(row, 'div', 'entry-meta', `Balance ${item.account_previous_balance} → ${item.account_current_balance} · version ${item.account_version}`);
+          addText(row, 'div', 'entry-meta', new Date(item.created_at).toLocaleString());
+          entriesList.append(row);
+        }
+      } catch (error) {
+        showEmpty(entriesList, `Could not load entries: ${error.message}`);
+      }
+    }
+
+    function newRetryKey() {
+      paymentForm.elements.idempotency_key.value = `dash-${crypto.randomUUID()}`;
+    }
+
+    async function changePaymentState(id, action) {
+      const verb = action === 'confirm' ? 'confirm' : 'cancel';
+      try {
+        await api(`/v1/merchant/payment-intents/${encodeURIComponent(id)}/${verb}`, { method: 'POST' });
+        setMessage('payment-message', action === 'confirm' ? 'Payment confirmed and posted to the ledger.' : 'Pending payment cancelled.', 'success');
+        await refreshAll();
+      } catch (error) {
+        setMessage('payment-message', `Could not ${verb} payment: ${error.message}`, 'error');
+      }
+    }
+
+    connectForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const submit = connectForm.querySelector('button[type="submit"]');
+      const candidate = connectForm.elements.api_key.value.trim();
+      submit.disabled = true;
+      setMessage('connect-message', 'Checking this merchant key…');
+      try {
+        const profile = await api('/v1/merchant/profile', {}, candidate);
+        if (profile.role !== 'merchant' && profile.role !== 'viewer') throw new Error('This key has an unsupported role');
+        merchantKey = candidate;
+        await refreshAll();
+        connectForm.reset();
+        document.querySelector('#connect-card').hidden = true;
+        document.querySelector('#workspace').hidden = false;
+        document.querySelector('#merchant-context').textContent = `Connected to ${profile.name} · ${profile.role} key. Data is scoped to this merchant.`;
+        document.querySelector('#viewer-notice').hidden = profile.role !== 'viewer';
+        document.querySelectorAll('[data-write-control]').forEach(section => { section.hidden = profile.role === 'viewer'; });
+        setMessage('connect-message', '');
+      } catch (error) {
+        merchantKey = '';
+        setMessage('connect-message', `Could not connect: ${error.message}. Check that you used an active merchant API key.`, 'error');
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    document.querySelector('#disconnect').addEventListener('click', () => {
+      merchantKey = '';
+      accounts = [];
+      customers = [];
+      payments = [];
+      webhookDeliveries = [];
+      document.querySelector('#workspace').hidden = true;
+      document.querySelector('#connect-card').hidden = false;
+      showEmpty(accountList, 'Connect to load accounts.');
+      showEmpty(customerList, 'Connect to load customers.');
+      showEmpty(paymentList, 'Connect to load payment history.');
+      showEmpty(webhookList, 'Connect to load webhook delivery history.');
+      showEmpty(entriesList, 'Choose “View entries” on an account.');
+      connectForm.elements.api_key.value = '';
+      setMessage('connect-message', 'Disconnected. The key was cleared from this page.', 'success');
+    });
+
+    document.querySelector('#refresh-all').addEventListener('click', async () => {
+      try { await refreshAll(); setMessage('payment-message', 'Dashboard data refreshed.', 'success'); }
+      catch (error) { setMessage('payment-message', `Refresh failed: ${error.message}`, 'error'); }
+    });
+
+    accountForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = new FormData(accountForm);
+      try {
+        await api('/v1/merchant/accounts', { method: 'POST', body: JSON.stringify({
+          name: form.get('name'), currency: form.get('currency'),
+          allow_negative_balance: form.has('allow_negative_balance'),
+        }) });
+        accountForm.reset();
+        accountForm.elements.currency.value = 'USD';
+        setMessage('account-message', 'Account created for this merchant.', 'success');
+        await refreshAll();
+      } catch (error) { setMessage('account-message', `Could not create account: ${error.message}`, 'error'); }
+    });
+
+    customerForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = new FormData(customerForm);
+      try {
+        await api('/v1/merchant/customers', { method: 'POST', body: JSON.stringify({
+          external_id: form.get('external_id'), name: form.get('name'),
+        }) });
+        customerForm.reset();
+        setMessage('customer-message', 'Customer added to this merchant.', 'success');
+        await refreshAll();
+      } catch (error) { setMessage('customer-message', `Could not add customer: ${error.message}`, 'error'); }
+    });
+
+    document.querySelector('#new-idempotency-key').addEventListener('click', newRetryKey);
+
+    paymentForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = new FormData(paymentForm);
+      const key = paymentForm.elements.idempotency_key.value || `dash-${crypto.randomUUID()}`;
+      paymentForm.elements.idempotency_key.value = key;
+      const body = {
+        from_account_id: form.get('from_account_id'),
+        to_account_id: form.get('to_account_id'),
+        amount: form.get('amount'),
+      };
+      if (form.get('customer_id')) body.customer_id = form.get('customer_id');
+      try {
+        await api('/v1/merchant/payment-intents', {
+          method: 'POST',
+          headers: { 'Idempotency-Key': key },
+          body: JSON.stringify(body),
+        });
+        paymentForm.reset();
+        newRetryKey();
+        setMessage('payment-message', 'Payment intent created. Confirm it in Payment history to post the ledger transfer.', 'success');
+        await refreshAll();
+      } catch (error) {
+        setMessage('payment-message', `Could not create payment: ${error.message}. The retry key is unchanged; reuse it for the same request, or generate a new key if you changed the details.`, 'error');
+      }
+    });
+
+    newRetryKey();
+  </script>
+</body>
+</html>
