@@ -220,7 +220,7 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 		writeDatabaseUnavailable(w, err)
 		return
 	}
-	defer tx.Rollback(context.Background())
+	defer func() { _ = tx.Rollback(context.Background()) }()
 
 	merchantID, scoped := merchantIDFromRequest(r)
 	if !scoped {

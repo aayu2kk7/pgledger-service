@@ -178,17 +178,13 @@ func (w *Worker) recordFailure(ctx context.Context, item delivery, cause error) 
 	status := "pending"
 	var retryAt any
 	var httpStatus any
-	var responseFailure *deliveryFailure
-	if errors.As(cause, &responseFailure) {
+	if responseFailure, ok := errors.AsType[*deliveryFailure](cause); ok {
 		httpStatus = responseFailure.status
 	}
 	if item.Attempt >= maxAttempts {
 		status = "failed"
 	} else {
-		seconds := 1 << min(item.Attempt-1, 10)
-		if seconds > 900 {
-			seconds = 900
-		}
+		seconds := min(1<<min(item.Attempt-1, 10), 900)
 		retryAt = time.Now().Add(time.Duration(seconds) * time.Second)
 	}
 	_, err := w.DB.Exec(ctx, `

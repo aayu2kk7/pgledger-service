@@ -73,7 +73,7 @@ func createMerchant(ctx context.Context, pool *pgxpool.Pool, args []string) erro
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var merchantID string
 	if err := tx.QueryRow(ctx, `INSERT INTO pgledger_merchants (name) VALUES ($1) RETURNING id`, strings.TrimSpace(*name)).Scan(&merchantID); err != nil {
 		return fmt.Errorf("create merchant: %w", err)
@@ -160,7 +160,7 @@ func createWebhook(ctx context.Context, pool *pgxpool.Pool, args []string) error
 	}
 	events := make([]string, 0)
 	seen := make(map[string]bool)
-	for _, event := range strings.Split(*eventsFlag, ",") {
+	for event := range strings.SplitSeq(*eventsFlag, ",") {
 		event = strings.TrimSpace(event)
 		if !allowed[event] {
 			return fmt.Errorf("unsupported event %q", event)

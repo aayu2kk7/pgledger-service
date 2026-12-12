@@ -63,7 +63,7 @@ func (s *server) createPaymentIntent(w http.ResponseWriter, r *http.Request) {
 		writeDatabaseUnavailable(w, err)
 		return
 	}
-	defer tx.Rollback(context.Background())
+	defer func() { _ = tx.Rollback(context.Background()) }()
 
 	currencies := make(map[string]string, 2)
 	owners := make(map[string]string, 2)
@@ -226,7 +226,7 @@ func (s *server) confirmPaymentIntent(w http.ResponseWriter, r *http.Request) {
 		writeDatabaseUnavailable(w, err)
 		return
 	}
-	defer tx.Rollback(context.Background())
+	defer func() { _ = tx.Rollback(context.Background()) }()
 
 	var result paymentIntent
 	err = tx.QueryRow(ctx, `
@@ -331,7 +331,7 @@ func (s *server) cancelPaymentIntent(w http.ResponseWriter, r *http.Request) {
 		writeDatabaseUnavailable(w, err)
 		return
 	}
-	defer tx.Rollback(context.Background())
+	defer func() { _ = tx.Rollback(context.Background()) }()
 
 	var result paymentIntent
 	err = tx.QueryRow(ctx, `
@@ -380,9 +380,11 @@ func requiredIdempotencyKey(w http.ResponseWriter, r *http.Request) (string, boo
 }
 
 func paymentIntentScanTargets(result *paymentIntent) []any {
-	return []any{&result.ID, &result.FromAccountID, &result.ToAccountID, &result.Amount, &result.Currency,
+	return []any{
+		&result.ID, &result.FromAccountID, &result.ToAccountID, &result.Amount, &result.Currency,
 		&result.Status, &result.TransferID, &result.FailureReason, &result.EventAt, &result.Metadata,
-		&result.CreatedAt, &result.UpdatedAt, &result.IdempotencyKey, &result.CustomerID}
+		&result.CreatedAt, &result.UpdatedAt, &result.IdempotencyKey, &result.CustomerID,
+	}
 }
 
 func isLedgerRejection(err error) bool {
